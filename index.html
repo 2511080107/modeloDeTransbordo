@@ -78,13 +78,14 @@
         <label class="chk"><input type="checkbox" id="chkAll" checked> Mostrar todas las conexiones</label>
         <span class="badge" id="estadoRed">Sin solución</span>
       </div>
-      <svg id="network" class="canvas" viewBox="0 0 820 400" role="img" aria-label="Red de transbordo configurable"></svg>
+      <div class="scroll canvas-scroll"><svg id="network" class="canvas" viewBox="0 0 820 400" role="img" aria-label="Red de transbordo configurable"></svg></div>
       <div class="legend">
         <span><i style="background:var(--blue)"></i>Origen</span>
         <span><i style="background:var(--amber)"></i>Transbordo</span>
         <span><i style="background:var(--purple)"></i>Destino</span>
         <span><i style="background:var(--green)"></i>Flujo óptimo</span>
         <span>Las líneas punteadas son rutas posibles; las verdes son el plan óptimo.</span>
+        <span class="swipe-hint">Desliza el diagrama para verlo completo.</span>
       </div>
     </div>
   </section>
