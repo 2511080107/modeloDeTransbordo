@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Modelo de Transbordo Completo · Constructor configurable</title>
+<script src="https://cdn.jsdelivr.net/pyodide/v314.0.7/full/pyodide.js"></script>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="hero">
+  <div class="wrap">
+    <span class="eyebrow">Investigación Operativa II</span>
+    <h1>Modelo de <span>transbordo </span></h1>
+    <p class="lead">Formula tu propio problema: decide cuántos nodos hay, qué papel cumple cada uno, las ofertas, demandas y los costos entre todos los pares. La red se dibuja y el óptimo se calcula en Python.</p>
+    <div class="hero-tags">
+      <span class="tag">N nodos · N(N−1) arcos dirigidos</span>
+      <span class="tag">Estructura 100% editable</span>
+      <span class="tag">Flujo de costo mínimo en Python</span>
+    </div>
+    <div class="motor"><span class="dot" id="dot"></span><span id="motorTxt">Iniciando motor Python…</span></div>
+  </div>
+</header>
+
+<main class="wrap">
+  <section id="config">
+    <div class="sec-head"><span class="sec-num">01</span><h2>Formula tu problema</h2></div>
+    <div class="stack">
+      <div class="card">
+        <div class="mini-title"><h3>Estructura de la red</h3><span class="badge" id="resumen">—</span></div>
+        <div class="toolbar">
+          <label class="fld">Orígenes<input type="number" id="nO" min="0" max="12" value="2"></label>
+          <label class="fld">Transbordo<input type="number" id="nT" min="0" max="12" value="2"></label>
+          <label class="fld">Destinos<input type="number" id="nD" min="0" max="12" value="2"></label>
+          <button class="ghost" id="btnStruct">Aplicar estructura</button>
+          <button class="ghost" id="btnAdd">+ Agregar nodo</button>
+          <button class="ghost" id="btnReset">↺ Valores iniciales</button>
+        </div>
+        <div id="balanceAlert"></div>
+        <p class="note">Define la cantidad de nodos de cada tipo. Después ajusta nombres, ofertas y demandas en la tabla. El tipo solo ordena el diagrama; el cálculo usa oferta − demanda de cada nodo.</p>
+      </div>
+
+      <div class="card">
+        <div class="mini-title"><h3>Nodos</h3><span class="badge">Datos editables</span></div>
+        <div class="scroll"><table id="tabNodos"><thead><tr><th>ID</th><th>Nombre</th><th>Tipo</th><th>Oferta</th><th>Demanda</th><th></th></tr></thead><tbody></tbody></table></div>
+        <p class="note" style="margin-top:12px">Un nodo de transbordo debe tener oferta y demanda en 0: recibe y entrega la misma cantidad. La suma de ofertas debe igualar la suma de demandas.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="costos">
+    <div class="sec-head"><span class="sec-num">02</span><h2>Costos entre nodos</h2></div>
+    <div class="card">
+      <div class="mini-title"><h3>Matriz c<sub>ij</sub></h3><span class="badge" id="matSize">—</span></div>
+      <p class="note">Fila = nodo de salida, columna = nodo de llegada. El valor se usa solo si la dirección está habilitada en el panel siguiente.</p>
+      <div class="scroll" style="margin-top:12px"><table class="matrix" id="tabCostos"></table></div>
+    </div>
+  </section>
+
+  <section id="direcciones">
+    <div class="sec-head"><span class="sec-num">03</span><h2>Direcciones de las rutas</h2></div>
+    <div class="card">
+      <div class="mini-title"><h3>Arcos dirigidos por par de nodos</h3><span class="badge" id="dirSize">—</span></div>
+      <p class="note">Para cada par elige: <b>—</b> sin ruta, <b>→</b> solo de i a j, <b>←</b> solo de j a i, <b>↔</b> ambas direcciones. No todas las rutas deben apuntar a todos los demás nodos: configura la topología que tenga tu problema.</p>
+      <div class="toolbar" style="margin-top:12px">
+        <button class="ghost" id="btnAllDir">↔ Todas bidireccionales</button>
+        <button class="ghost" id="btnNoDir">— Sin rutas</button>
+      </div>
+      <div class="scroll" style="margin-top:10px"><table class="matrix dir-table" id="tabDir"></table></div>
+    </div>
+  </section>
+
+  <section id="red">
+    <div class="sec-head"><span class="sec-num">04</span><h2>Red y solución</h2></div>
+    <div class="card">
+      <div class="toolbar">
+        <button class="primary" id="btnSolve">▶ Resolver con Python</button>
+        <label class="chk"><input type="checkbox" id="chkAll" checked> Mostrar todas las conexiones</label>
+        <span class="badge" id="estadoRed">Sin solución</span>
+      </div>
+      <svg id="network" class="canvas" viewBox="0 0 820 400" role="img" aria-label="Red de transbordo configurable"></svg>
+      <div class="legend">
+        <span><i style="background:var(--blue)"></i>Origen</span>
+        <span><i style="background:var(--amber)"></i>Transbordo</span>
+        <span><i style="background:var(--purple)"></i>Destino</span>
+        <span><i style="background:var(--green)"></i>Flujo óptimo</span>
+        <span>Las líneas punteadas son rutas posibles; las verdes son el plan óptimo.</span>
+      </div>
+    </div>
+  </section>
+
+  <section id="resultados">
+    <div class="sec-head"><span class="sec-num">05</span><h2>Resultados</h2></div>
+    <div id="alertBox"></div>
+    <div id="resultBody"><div class="empty">Configura tus nodos y costos, luego pulsa <b>Resolver con Python</b>.</div></div>
+  </section>
+
+  <section id="formulacion">
+    <div class="sec-head"><span class="sec-num">06</span><h2>Formulación y cálculo</h2></div>
+    <div class="grid g2">
+      <details open>
+        <summary>Modelo de programación lineal</summary>
+        <div class="details-body">
+          <div class="formula">Conjuntos: O = orígenes, T = transbordo, D = destinos, N = O ∪ T ∪ D</div>
+          <div class="formula">Variables: x<sub>ij</sub> ≥ 0 para todo i, j ∈ N con i ≠ j y ruta habilitada</div>
+          <div class="formula">Min Z = Σ<sub>i</sub> Σ<sub>j≠i</sub> c<sub>ij</sub> x<sub>ij</sub></div>
+          <div class="formula">Σ<sub>j</sub> x<sub>ij</sub> − Σ<sub>j</sub> x<sub>ji</sub> = b<sub>i</sub> &nbsp; ∀ i ∈ N</div>
+          <p class="note">b<sub>i</sub> = oferta en orígenes, b<sub>i</sub> = −demanda en destinos, b<sub>i</sub> = 0 en transbordo. Se añaden fuente y sumidero artificiales y se resuelve como <b>flujo de costo mínimo</b> mediante caminos aumentantes de menor costo sobre el grafo residual.</p>
+        </div>
+      </details>
+      <details>
+        <summary>Código Python que realiza los cálculos</summary>
+        <div class="details-body"><pre id="pyCode"></pre></div>
+      </details>
+    </div>
+  </section>
+</main>
+
+<footer><div class="wrap">Constructor configurable de modelos de transbordo · Cálculo en Python ejecutado en el navegador con Pyodide.</div></footer>
+
+<script src="app.js"></script>
+</body>
+</html>

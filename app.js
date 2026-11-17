@@ -1,0 +1,444 @@
+const PY_SRC = `import json
+
+INF = 10 ** 18
+
+
+def _min_cost_flow(n, balance, cost, allowed):
+    source = n
+    sink = n + 1
+    size = n + 2
+    graph = [[] for _ in range(size)]
+
+    def add_edge(u, v, cap, c, original):
+        graph[u].append([v, cap, c, len(graph[v]), cap if original else 0])
+        graph[v].append([u, 0, -c, len(graph[u]) - 1, 0])
+
+    total = 0
+    for i in range(n):
+        if balance[i] > 0:
+            add_edge(source, i, balance[i], 0, False)
+            total += balance[i]
+        elif balance[i] < 0:
+            add_edge(i, sink, -balance[i], 0, False)
+
+    for i in range(n):
+        for j in range(n):
+            if i != j and allowed[i][j]:
+                add_edge(i, j, INF, cost[i][j], True)
+
+    flow = 0
+    objective = 0
+    iterations = 0
+
+    while flow < total:
+        dist = [INF] * size
+        parent_v = [-1] * size
+        parent_e = [-1] * size
+        in_queue = [False] * size
+        dist[source] = 0
+        queue = [source]
+        in_queue[source] = True
+
+        while queue:
+            u = queue.pop(0)
+            in_queue[u] = False
+            for k, edge in enumerate(graph[u]):
+                v, cap, c = edge[0], edge[1], edge[2]
+                if cap > 0 and dist[u] + c < dist[v]:
+                    dist[v] = dist[u] + c
+                    parent_v[v] = u
+                    parent_e[v] = k
+                    if not in_queue[v]:
+                        in_queue[v] = True
+                        queue.append(v)
+
+        iterations += 1
+        if dist[sink] >= INF:
+            return {"estado": "infactible", "costo": None,
+                    "flujos": [], "iteraciones": iterations}
+
+        delta = total - flow
+        v = sink
+        while v != source:
+            delta = min(delta, graph[parent_v[v]][parent_e[v]][1])
+            v = parent_v[v]
+
+        v = sink
+        while v != source:
+            edge = graph[parent_v[v]][parent_e[v]]
+            edge[1] -= delta
+            graph[v][edge[3]][1] += delta
+            v = parent_v[v]
+
+        flow += delta
+        objective += delta * dist[sink]
+
+    flows = []
+    for i in range(n):
+        for edge in graph[i]:
+            v, cap, original = edge[0], edge[1], edge[4]
+            if original > 0 and v < n:
+                used = original - cap
+                if used > 0:
+                    flows.append([i, v, used, cost[i][v]])
+
+    return {"estado": "optimo", "costo": objective,
+            "flujos": flows, "iteraciones": iterations}
+
+
+def resolver(supply, demand, cost, allowed):
+    n = len(supply)
+    balance = [supply[i] - demand[i] for i in range(n)]
+
+    enabled = [[i != j and allowed[i][j] for j in range(n)] for i in range(n)]
+    full = _min_cost_flow(n, balance, cost, enabled)
+
+    direct = [
+        [enabled[i][j] and supply[i] > 0 and demand[j] > 0 for j in range(n)]
+        for i in range(n)
+    ]
+    baseline = _min_cost_flow(n, balance, cost, direct)
+
+    return json.dumps({
+        "estado": full["estado"],
+        "costo": full["costo"],
+        "iteraciones": full["iteraciones"],
+        "flujos": full["flujos"],
+        "costo_directo": baseline["costo"]
+    })
+`;
+
+const TIPO = {o:{label:'Origen',color:'#2563eb'}, t:{label:'Transbordo',color:'#f59e0b'}, d:{label:'Destino',color:'#7c3aed'}};
+const fmt = n => Number(n).toLocaleString('es-PE');
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+let nodes = [], cost = [], resultado = null, pyodide = null;
+
+function makeInitial(){
+  const types = ['o','o','t','t','d','d'];
+  const sup = [10,10,0,0,0,0], dem = [0,0,0,0,10,10];
+  nodes = types.map((t,i) => ({id:'N'+(i+1), nombre:tipoName(t,i), tipo:t, oferta:sup[i], demanda:dem[i]}));
+  rebuildCost((i,j) => 1 + ((i*3 + j*5) % 9));
+}
+function tipoName(t,i){
+  const p = t==='o'?'Origen':t==='t'?'Transbordo':'Destino';
+  return p + ' ' + (i+1);
+}
+function defaultCost(i,j){ return 1 + ((i*3 + j*5) % 9); }
+function rebuildCost(fill){
+  const n = nodes.length, old = cost;
+  cost = Array.from({length:n}, (_,i) => Array.from({length:n}, (_,j) => {
+    if(i===j) return null;
+    return old[i] && old[i][j] != null ? old[i][j] : (fill ? fill(i,j) : null);
+  }));
+}
+function dirState(i,j){
+  const a = cost[i][j] != null, b = cost[j][i] != null;
+  return a && b ? 'both' : a ? 'forward' : b ? 'back' : 'none';
+}
+function setDirection(i,j,dir){
+  if(i===j) return;
+  if(dir==='none'){ cost[i][j]=null; cost[j][i]=null; return; }
+  if(dir==='forward' || dir==='both'){
+    if(cost[i][j]==null) cost[i][j]=defaultCost(i,j);
+  } else cost[i][j]=null;
+  if(dir==='back' || dir==='both'){
+    if(cost[j][i]==null) cost[j][i]=defaultCost(j,i);
+  } else cost[j][i]=null;
+}
+function enabledArcs(){
+  let count=0;
+  cost.forEach((row,i)=>row.forEach((v,j)=>{ if(i!==j && v!=null) count++; }));
+  return count;
+}
+
+function updateMeta(){
+  const c = {o:0,t:0,d:0}; nodes.forEach(n => c[n.tipo]++);
+  document.getElementById('resumen').textContent = `${nodes.length} nodos · ${c.o} O / ${c.t} T / ${c.d} D · ${enabledArcs()} arcos`;
+  const so = nodes.reduce((a,n)=>a+n.oferta,0), sd = nodes.reduce((a,n)=>a+n.demanda,0);
+  document.getElementById('balanceAlert').innerHTML = so === sd
+    ? `<div class="alert" style="background:var(--green-l);color:#047857">Oferta total = demanda total = <b>${fmt(so)}</b>. El problema está equilibrado.</div>`
+    : `<div class="alert warn">Oferta total <b>${fmt(so)}</b> ≠ demanda total <b>${fmt(sd)}</b> (diferencia ${fmt(Math.abs(so-sd))}). Ajusta los valores antes de resolver.</div>`;
+}
+
+function renderNodes(){
+  const tb = document.querySelector('#tabNodos tbody');
+  tb.innerHTML = nodes.map((n,i) => `<tr class="${n.tipo==='o'?'cell-o':n.tipo==='t'?'cell-t':'cell-d'}">
+    <td><b>${esc(n.id)}</b></td>
+    <td><input type="text" data-i="${i}" data-k="nombre" value="${esc(n.nombre)}"></td>
+    <td><select data-i="${i}" data-k="tipo">${Object.entries(TIPO).map(([k,v])=>`<option value="${k}" ${n.tipo===k?'selected':''}>${v.label}</option>`).join('')}</select></td>
+    <td><input type="number" min="0" step="1" data-i="${i}" data-k="oferta" value="${n.oferta}"></td>
+    <td><input type="number" min="0" step="1" data-i="${i}" data-k="demanda" value="${n.demanda}"></td>
+    <td><button class="tiny" data-del="${i}" title="Eliminar nodo">✕</button></td>
+  </tr>`).join('');
+  updateMeta();
+}
+
+function renderCosts(){
+  const n = nodes.length;
+  const head = '<thead><tr><th>De ↓ / A →</th>' + nodes.map(x=>`<th>${esc(x.id)}</th>`).join('') + '</tr></thead>';
+  const rows = nodes.map((x,i) => `<tr class="${x.tipo==='o'?'cell-o':x.tipo==='t'?'cell-t':'cell-d'}">
+    <td><b>${esc(x.id)}</b> <span class="note">${esc(x.nombre)}</span></td>` + nodes.map((y,j) =>
+      i===j ? '<td class="off">—</td>' :
+      `<td><input class="cost${cost[i][j]==null?' no-route':''}" type="number" min="0" step="1" data-i="${i}" data-j="${j}" placeholder="∅" value="${cost[i][j] == null ? '' : cost[i][j]}"></td>`
+    ).join('') + '</tr>').join('');
+  document.getElementById('tabCostos').innerHTML = head + '<tbody>' + rows + '</tbody>';
+  document.getElementById('matSize').textContent = `${n} × ${n} · ${enabledArcs()} arcos activos`;
+}
+
+function renderDirections(){
+  const n = nodes.length;
+  const head = '<thead><tr><th>i ↓ / j →</th>' + nodes.map(x=>`<th>${esc(x.id)}</th>`).join('') + '</tr></thead>';
+  const opts = [['none','—'],['forward','→'],['back','←'],['both','↔']];
+  const rows = nodes.map((x,i) => `<tr class="${x.tipo==='o'?'cell-o':x.tipo==='t'?'cell-t':'cell-d'}">
+    <td class="pair"><b>${esc(x.id)}</b> · ${esc(x.nombre)}</td>` + nodes.map((y,j) => {
+      if(i===j) return '<td class="off">—</td>';
+      if(j<i) return '<td class="low">·</td>';
+      const st = dirState(i,j);
+      return `<td><div class="dirbtns">${opts.map(([k,label])=>
+        `<button data-i="${i}" data-j="${j}" data-dir="${k}" class="${k==='none'?'none ':''}${st===k?'on':''}" title="${k==='none'?'Sin ruta':k==='forward'?esc(x.id)+' → '+esc(y.id):k==='back'?esc(y.id)+' → '+esc(x.id):'Ambas direcciones'}">${label}</button>`).join('')}</div></td>`;
+    }).join('') + '</tr>').join('');
+  document.getElementById('tabDir').innerHTML = head + '<tbody>' + rows + '</tbody>';
+  document.getElementById('dirSize').textContent = `${enabledArcs()} de ${n*(n-1)} direcciones activas`;
+}
+
+function layout(){
+  const groups = {o:[],t:[],d:[]};
+  nodes.forEach((n,i)=>groups[n.tipo].push(i));
+  const maxC = Math.max(1, ...Object.values(groups).map(a=>a.length));
+  const H = Math.max(360, maxC*84 + 110);
+  const top = 78, avail = H - top - 36;
+  const xs = {o:130,t:410,d:690};
+  const pos = Array(nodes.length);
+  Object.keys(groups).forEach(t => groups[t].forEach((idx,k) => {
+    pos[idx] = {x:xs[t], y: top + avail*(k+0.5)/groups[t].length};
+  }));
+  return {pos,H,groups};
+}
+function geom(a,b){
+  const dx=b.x-a.x, dy=b.y-a.y, d=Math.hypot(dx,dy)||1, r=22;
+  return {x1:a.x+dx/d*r, y1:a.y+dy/d*r, x2:b.x-dx/d*r, y2:b.y-dy/d*r, mx:(a.x+b.x)/2, my:(a.y+b.y)/2};
+}
+function principalArcs(){
+  const res=[];
+  nodes.forEach((a,i)=>nodes.forEach((b,j)=>{
+    if(i===j) return;
+    const ok = (a.tipo==='o' && (b.tipo==='t'||b.tipo==='d')) || (a.tipo==='t' && (b.tipo==='d'||b.tipo==='t'));
+    if(ok && cost[i][j] != null) res.push([i,j]);
+  }));
+  return res;
+}
+
+function drawNetwork(flows){
+  const svg = document.getElementById('network');
+  const {pos,H,groups} = layout();
+  svg.setAttribute('viewBox', `0 0 820 ${H}`);
+  const showAll = document.getElementById('chkAll').checked && nodes.length <= 16;
+  const r = nodes.length > 10 ? 18 : 22;
+
+  let s = `<defs>
+    <marker id="f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0,1 L10,5 L0,9 z" fill="#d7dee9"/></marker>
+    <marker id="m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,1 L10,5 L0,9 z" fill="#9aa9bd"/></marker>
+    <marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,1 L10,5 L0,9 z" fill="#059669"/></marker>
+  </defs>`;
+  s += `<text x="130" y="34" text-anchor="middle" font-size="11" font-weight="800" letter-spacing="2" fill="#2563eb">ORÍGENES (${groups.o.length})</text>`;
+  s += `<text x="410" y="34" text-anchor="middle" font-size="11" font-weight="800" letter-spacing="2" fill="#b45309">TRANSBORDO (${groups.t.length})</text>`;
+  s += `<text x="690" y="34" text-anchor="middle" font-size="11" font-weight="800" letter-spacing="2" fill="#7c3aed">DESTINOS (${groups.d.length})</text>`;
+
+  let drawn = principalArcs();
+  if(showAll){
+    drawn = [];
+    for(let i=0;i<nodes.length;i++) for(let j=0;j<nodes.length;j++){
+      if(i===j || cost[i][j]==null) continue;
+      const p = geom(pos[i],pos[j]);
+      s += `<line x1="${p.x1}" y1="${p.y1}" x2="${p.x2}" y2="${p.y2}" stroke="#cbd5e1" stroke-width="1" stroke-dasharray="4 4" marker-end="url(#f)" opacity=".8"><title>${esc(nodes[i].nombre)} → ${esc(nodes[j].nombre)} · c = ${cost[i][j]}</title></line>`;
+    }
+  }
+
+  drawn.forEach(([i,j]) => {
+    if(flows && flows.some(f=>f[0]===i && f[1]===j)) return;
+    const p = geom(pos[i],pos[j]);
+    s += `<line x1="${p.x1}" y1="${p.y1}" x2="${p.x2}" y2="${p.y2}" stroke="#a9b6c8" stroke-width="1.3" stroke-dasharray="4 4" marker-end="url(#m)" opacity=".62"><title>${esc(nodes[i].nombre)} → ${esc(nodes[j].nombre)} · c = ${cost[i][j]}</title></line>`;
+  });
+
+  if(flows){
+    const max = Math.max(...flows.map(f=>f[2]),1);
+    flows.forEach(([i,j,f,c]) => {
+      const p = geom(pos[i],pos[j]);
+      const w = 2 + 6*f/max;
+      s += `<line x1="${p.x1}" y1="${p.y1}" x2="${p.x2}" y2="${p.y2}" stroke="#059669" stroke-width="${w}" stroke-linecap="round" marker-end="url(#g)" opacity=".92"><title>${esc(nodes[i].nombre)} → ${esc(nodes[j].nombre)}: ${fmt(f)} × ${c} = ${fmt(f*c)}</title></line>`;
+      s += `<g><rect x="${p.mx-28}" y="${p.my-13}" width="56" height="19" rx="9" fill="#059669" stroke="#fff" stroke-width="2"/><text x="${p.mx}" y="${p.my+1}" text-anchor="middle" font-size="11" font-weight="800" fill="#fff">${fmt(f)}</text></g>`;
+    });
+  }
+
+  nodes.forEach((n,i) => {
+    const p = pos[i], col = TIPO[n.tipo].color;
+    const extra = n.tipo==='o' ? '+'+fmt(n.oferta) : n.tipo==='d' ? '−'+fmt(n.demanda) : '±0';
+    const fs = nodes.length>12 ? 9 : 11;
+    s += `<circle cx="${p.x}" cy="${p.y}" r="${r+7}" fill="${col}" opacity=".13"/>`;
+    s += `<circle cx="${p.x}" cy="${p.y}" r="${r}" fill="${col}"/>`;
+    s += `<text x="${p.x}" y="${p.y+4}" text-anchor="middle" font-size="${nodes.length>12?9:12}" font-weight="800" fill="#fff">${esc(n.id)}</text>`;
+    s += `<text x="${p.x}" y="${p.y+r+16}" text-anchor="middle" font-size="${fs}" font-weight="700" fill="#334155">${esc(n.nombre)}</text>`;
+    s += `<text x="${p.x}" y="${p.y+r+29}" text-anchor="middle" font-size="${fs-1}" fill="#64748b">${extra}</text>`;
+  });
+  svg.innerHTML = s;
+}
+
+function syncFromDOM(){
+  document.querySelectorAll('#tabNodos [data-k]').forEach(el => {
+    const i = +el.dataset.i, k = el.dataset.k;
+    if(k==='nombre') nodes[i].nombre = el.value;
+    else if(k==='tipo') nodes[i].tipo = el.value;
+    else nodes[i][k] = Math.max(0, Number(el.value)||0);
+  });
+  document.querySelectorAll('#tabCostos input').forEach(el => {
+    const v = el.value.trim();
+    cost[+el.dataset.i][+el.dataset.j] = v === '' ? null : Math.max(0, Number(v)||0);
+  });
+}
+function refreshAll(clear=true){
+  if(clear) clearResult();
+  renderNodes(); renderCosts(); renderDirections(); updateMeta();
+  drawNetwork(resultado ? resultado.flujos : null);
+}
+function clearResult(){
+  resultado = null;
+  document.getElementById('alertBox').innerHTML = '';
+  document.getElementById('resultBody').innerHTML = '<div class="empty">Configura tus nodos y costos, luego pulsa <b>Resolver con Python</b>.</div>';
+  const b = document.getElementById('estadoRed'); b.textContent='Sin solución'; b.className='badge';
+}
+
+function applyStructure(no,nt,nd){
+  const prev = nodes, prevCost = cost;
+  const types = [...Array(no).fill('o'), ...Array(nt).fill('t'), ...Array(nd).fill('d')];
+  const counts = {o:0,t:0,d:0};
+  nodes = types.map((t,i) => {
+    counts[t]++;
+    const old = prev[i];
+    return {id:'N'+(i+1), nombre: old && old.tipo===t ? old.nombre : tipoName(t,counts[t]-1), tipo:t,
+            oferta: old && old.tipo===t ? old.oferta : (t==='o'?10:0),
+            demanda: old && old.tipo===t ? old.demanda : (t==='d'?10:0)};
+  });
+  const n = nodes.length, old = prevCost;
+  cost = Array.from({length:n},(_,i)=>Array.from({length:n},(_,j)=>
+    i===j ? null : (old[i] && old[i][j]!=null ? old[i][j] : 1+((i*3+j*5)%9))));
+  refreshAll();
+}
+
+async function solve(){
+  syncFromDOM();
+  const so = nodes.reduce((a,n)=>a+n.oferta,0), sd = nodes.reduce((a,n)=>a+n.demanda,0);
+  let alerta = so===sd ? '' : `<div class="alert warn">Oferta ${fmt(so)} ≠ demanda ${fmt(sd)}. El resultado puede no atender toda la demanda.</div>`;
+  if(nodes.length < 2){ document.getElementById('alertBox').innerHTML='<div class="alert err">Se necesitan al menos 2 nodos.</div>'; return; }
+  if(!pyodide){ document.getElementById('alertBox').innerHTML='<div class="alert err">El motor Python aún no está listo o no se pudo cargar.</div>'; return; }
+  const btn = document.getElementById('btnSolve'); btn.disabled=true; btn.textContent='Calculando…';
+  try{
+    const sup = nodes.map(n=>n.oferta), dem = nodes.map(n=>n.demanda);
+    const mat = cost.map(row => '[' + row.map(v => v==null ? 0 : v).join(',') + ']').join(',\n');
+    const allowed = cost.map(row => row.map(v => v==null ? 0 : 1));
+    const code = `supply = ${JSON.stringify(sup)}\ndemand = ${JSON.stringify(dem)}\ncost = [${mat}]\nallowed = ${JSON.stringify(allowed)}\nresolver(supply, demand, cost, allowed)`;
+    const res = JSON.parse(pyodide.runPython(code));
+    resultado = res;
+    document.getElementById('alertBox').innerHTML = alerta;
+    if(res.estado!=='optimo'){
+      document.getElementById('resultBody').innerHTML='<div class="empty">No se encontró un flujo factible con estos datos.</div>';
+      document.getElementById('estadoRed').textContent='Infactible'; drawNetwork(null); return;
+    }
+    renderResult(res);
+  }catch(err){
+    document.getElementById('alertBox').innerHTML=`<div class="alert err">Error al calcular: ${esc(err.message||err)}</div>`;
+  }finally{ btn.disabled=false; btn.textContent='▶ Resolver con Python'; }
+}
+
+function renderResult(r){
+  const ahorro = r.costo_directo - r.costo;
+  const pct = r.costo_directo ? ahorro/r.costo_directo*100 : 0;
+  const rows = r.flujos.map(([i,j,f,c]) => `<tr>
+    <td><b>${esc(nodes[i].id)}</b> → <b>${esc(nodes[j].id)}</b> <span class="note">(${esc(nodes[i].nombre)} → ${esc(nodes[j].nombre)})</span></td>
+    <td>${fmt(f)}</td><td>${fmt(c)}</td><td><b>${fmt(f*c)}</b></td></tr>`).join('');
+  document.getElementById('resultBody').innerHTML = `
+    <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(210px,1fr));margin-bottom:18px">
+      <div class="kpi green"><div class="lbl">Costo total óptimo</div><div class="val">${fmt(r.costo)}</div><div class="hint">Flujo de costo mínimo</div></div>
+      <div class="kpi blue"><div class="lbl">Ahorro vs. envío directo</div><div class="val">${fmt(ahorro)}</div><div class="hint">${pct.toFixed(1)}% menos que ${fmt(r.costo_directo)}</div></div>
+      <div class="kpi amber"><div class="lbl">Rutas activas</div><div class="val">${r.flujos.length}</div><div class="hint">${r.iteraciones} iteraciones</div></div>
+    </div>
+    <div class="grid g2">
+      <div class="card"><div class="result-head"><h3>Plan óptimo de envíos</h3><span class="badge ok">Factible y óptimo</span></div>
+        <div class="scroll"><table><thead><tr><th>Ruta</th><th>Flujo</th><th>Costo unit.</th><th>Costo parcial</th></tr></thead>
+        <tbody>${rows}<tr><td><b>Total</b></td><td></td><td></td><td><b>${fmt(r.costo)}</b></td></tr></tbody></table></div></div>
+      <div class="card"><h3>Impacto del transbordo</h3><div class="bars">
+        <div class="bar-row"><div class="bar-top"><span>Solo origen → destino</span><b>${fmt(r.costo_directo)}</b></div><div class="bar before"><span style="width:100%"></span></div></div>
+        <div class="bar-row"><div class="bar-top"><span>Red completa</span><b>${fmt(r.costo)}</b></div><div class="bar after"><span style="width:${r.costo_directo?(r.costo/r.costo_directo*100).toFixed(1):0}%"></span></div></div>
+      </div><p class="note" style="margin-top:18px">La comparación usa únicamente rutas desde nodos con oferta hacia nodos con demanda; la diferencia muestra el valor de permitir transbordo.</p></div>
+    </div>`;
+  const b=document.getElementById('estadoRed'); b.textContent='Óptimo: '+fmt(r.costo); b.className='badge ok';
+  drawNetwork(r.flujos);
+}
+
+document.getElementById('pyCode').textContent = PY_SRC;
+makeInitial();
+renderNodes(); renderCosts(); renderDirections(); drawNetwork(null);
+
+document.getElementById('tabNodos').addEventListener('input', e => {
+  const el=e.target; if(!el.dataset.k) return;
+  syncFromDOM(); clearResult(); updateMeta(); drawNetwork(null);
+});
+document.getElementById('tabNodos').addEventListener('change', e => {
+  const el=e.target; if(!el.dataset.k) return;
+  syncFromDOM(); clearResult();
+  if(el.dataset.k==='tipo'){ renderNodes(); renderCosts(); renderDirections(); }
+  updateMeta();
+  drawNetwork(null);
+});
+document.getElementById('tabNodos').addEventListener('click', e => {
+  const btn=e.target.closest('[data-del]'); if(!btn) return;
+  syncFromDOM(); nodes.splice(+btn.dataset.del,1); rebuildCost(); refreshAll();
+});
+document.getElementById('tabCostos').addEventListener('change', e => {
+  if(!e.target.dataset.i) return;
+  syncFromDOM(); clearResult(); updateMeta(); renderDirections(); drawNetwork(null);
+});
+document.getElementById('tabDir').addEventListener('click', e => {
+  const btn = e.target.closest('[data-dir]'); if(!btn) return;
+  syncFromDOM();
+  setDirection(+btn.dataset.i, +btn.dataset.j, btn.dataset.dir);
+  clearResult(); renderCosts(); renderDirections(); updateMeta(); drawNetwork(null);
+});
+document.getElementById('btnAllDir').addEventListener('click', () => {
+  syncFromDOM();
+  for(let i=0;i<nodes.length;i++) for(let j=i+1;j<nodes.length;j++) setDirection(i,j,'both');
+  clearResult(); renderCosts(); renderDirections(); updateMeta(); drawNetwork(null);
+});
+document.getElementById('btnNoDir').addEventListener('click', () => {
+  syncFromDOM();
+  for(let i=0;i<nodes.length;i++) for(let j=i+1;j<nodes.length;j++) setDirection(i,j,'none');
+  clearResult(); renderCosts(); renderDirections(); updateMeta(); drawNetwork(null);
+});
+document.getElementById('chkAll').addEventListener('change', () => drawNetwork(resultado?resultado.flujos:null));
+document.getElementById('btnStruct').addEventListener('click', () => {
+  const no=Math.max(0,Math.min(12,+document.getElementById('nO').value||0));
+  const nt=Math.max(0,Math.min(12,+document.getElementById('nT').value||0));
+  const nd=Math.max(0,Math.min(12,+document.getElementById('nD').value||0));
+  if(no+nt+nd<2){ document.getElementById('alertBox').innerHTML='<div class="alert err">Se necesitan al menos 2 nodos.</div>'; return; }
+  applyStructure(no,nt,nd);
+});
+document.getElementById('btnAdd').addEventListener('click', () => {
+  syncFromDOM();
+  const i=nodes.length;
+  nodes.push({id:'N'+(i+1), nombre:'Nodo '+(i+1), tipo:'t', oferta:0, demanda:0});
+  rebuildCost(); refreshAll();
+});
+document.getElementById('btnReset').addEventListener('click', () => {
+  nodes=[]; cost=[]; makeInitial(); refreshAll();
+});
+document.getElementById('btnSolve').addEventListener('click', solve);
+
+async function main(){
+  const dot=document.getElementById('dot'), txt=document.getElementById('motorTxt');
+  try{
+    pyodide=await loadPyodide({indexURL:'https://cdn.jsdelivr.net/pyodide/v314.0.7/full/'});
+    pyodide.runPython(PY_SRC);
+    dot.className='dot ok'; txt.textContent='Motor Python listo (Pyodide · CPython '+pyodide.runPython('import sys; sys.version.split()[0]')+')';
+  }catch(err){ dot.className='dot err'; txt.textContent='No se pudo cargar Python: '+(err.message||err); }
+}
+main();
