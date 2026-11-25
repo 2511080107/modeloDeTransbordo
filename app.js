@@ -86,6 +86,109 @@ def _min_cost_flow(n, balance, cost, allowed):
             "flujos": flows, "iteraciones": iterations}
 
 
+def _vogel_transbordo(supply, demand, cost, allowed):
+    n = len(supply)
+    total_sup = sum(supply)
+    total_dem = sum(demand)
+    if total_sup != total_dem or total_sup == 0:
+        return {"estado": "desbalanceado"}
+
+    B = total_sup
+    row_nodes = [i for i in range(n) if supply[i] > 0 or (supply[i] == 0 and demand[i] == 0)]
+    col_nodes = [j for j in range(n) if demand[j] > 0 or (supply[j] == 0 and demand[j] == 0)]
+
+    r_sup = [supply[i] + (B if supply[i] == 0 and demand[i] == 0 else 0) for i in row_nodes]
+    c_dem = [demand[j] + (B if supply[j] == 0 and demand[j] == 0 else 0) for j in col_nodes]
+
+    M = 10 ** 9
+    m_rows, m_cols = len(row_nodes), len(col_nodes)
+    mat = []
+    for i in row_nodes:
+        fila = []
+        for j in col_nodes:
+            if i == j:
+                fila.append(0)
+            elif allowed[i][j]:
+                fila.append(cost[i][j])
+            else:
+                fila.append(M)
+        mat.append(fila)
+
+    rem_r = r_sup[:]
+    rem_c = c_dem[:]
+    active_r = [True] * m_rows
+    active_c = [True] * m_cols
+    alloc_matrix = [[0] * m_cols for _ in range(m_rows)]
+    asignaciones = []
+    pasos = 0
+    pen_init_r, pen_init_c = [], []
+
+    while any(active_r) and any(active_c):
+        pen_r = [-1] * m_rows
+        for r in range(m_rows):
+            if active_r[r]:
+                vals = sorted(mat[r][c] for c in range(m_cols) if active_c[c])
+                pen_r[r] = (vals[1] - vals[0]) if len(vals) >= 2 else vals[0]
+
+        pen_c = [-1] * m_cols
+        for c in range(m_cols):
+            if active_c[c]:
+                vals = sorted(mat[r][c] for r in range(m_rows) if active_r[r])
+                pen_c[c] = (vals[1] - vals[0]) if len(vals) >= 2 else vals[0]
+
+        if pasos == 0:
+            pen_init_r = [p if p >= 0 else 0 for p in pen_r]
+            pen_init_c = [p if p >= 0 else 0 for p in pen_c]
+
+        max_r = max((p for p in pen_r if p >= 0), default=-1)
+        max_c = max((p for p in pen_c if p >= 0), default=-1)
+
+        if max_r >= max_c:
+            r = pen_r.index(max_r)
+            c = min((c for c in range(m_cols) if active_c[c]), key=lambda c: mat[r][c])
+        else:
+            c = pen_c.index(max_c)
+            r = min((r for r in range(m_rows) if active_r[r]), key=lambda r: mat[r][c])
+
+        qty = min(rem_r[r], rem_c[c])
+        u, v = row_nodes[r], col_nodes[c]
+        c_unit = mat[r][c]
+        if qty > 0:
+            if c_unit >= M:
+                return {"estado": "infactible"}
+            alloc_matrix[r][c] += qty
+            if u != v:
+                asignaciones.append([u, v, qty, c_unit])
+
+        rem_r[r] -= qty
+        rem_c[c] -= qty
+        pasos += 1
+
+        if rem_r[r] == 0 and rem_c[c] == 0 and sum(active_r) > 1 and sum(active_c) > 1:
+            active_r[r] = False
+        elif rem_r[r] == 0:
+            active_r[r] = False
+        else:
+            active_c[c] = False
+
+    costo_vogel = sum(q * c for _, _, q, c in asignaciones)
+    return {
+        "estado": "ok",
+        "costo": costo_vogel,
+        "buffer": B,
+        "pasos": pasos,
+        "flujos": asignaciones,
+        "row_nodes": row_nodes,
+        "col_nodes": col_nodes,
+        "r_sup": r_sup,
+        "c_dem": c_dem,
+        "cost_matrix": mat,
+        "alloc_matrix": alloc_matrix,
+        "pen_filas": pen_init_r,
+        "pen_cols": pen_init_c
+    }
+
+
 def resolver(supply, demand, cost, allowed):
     n = len(supply)
     balance = [supply[i] - demand[i] for i in range(n)]
@@ -104,7 +207,9 @@ def resolver(supply, demand, cost, allowed):
         "costo": full["costo"],
         "iteraciones": full["iteraciones"],
         "flujos": full["flujos"],
-        "costo_directo": baseline["costo"]
+        "costo_directo": baseline["costo"],
+        "flujos_directos": baseline["flujos"],
+        "vogel": _vogel_transbordo(supply, demand, cost, enabled)
     })
 `;
 
@@ -305,6 +410,7 @@ function clearResult(){
   resultado = null;
   document.getElementById('alertBox').innerHTML = '';
   document.getElementById('resultBody').innerHTML = '<div class="empty">Configura tus nodos y costos, luego pulsa <b>Resolver con Python</b>.</div>';
+  document.getElementById('vogelBody').innerHTML = '<div class="empty">Pulsa <b>Resolver con Python</b> para generar la tabla de transporte equivalente y su solución inicial por Vogel.</div>';
   const b = document.getElementById('estadoRed'); b.textContent='Sin solución'; b.className='badge';
 }
 
@@ -342,6 +448,7 @@ async function solve(){
     document.getElementById('alertBox').innerHTML = alerta;
     if(res.estado!=='optimo'){
       document.getElementById('resultBody').innerHTML='<div class="empty">No se encontró un flujo factible con estos datos.</div>';
+      document.getElementById('vogelBody').innerHTML='<div class="empty">No se puede calcular Vogel porque la red no tiene flujo factible.</div>';
       document.getElementById('estadoRed').textContent='Infactible'; drawNetwork(null); return;
     }
     renderResult(res);
@@ -373,6 +480,116 @@ function renderResult(r){
     </div>`;
   const b=document.getElementById('estadoRed'); b.textContent='Óptimo: '+fmt(r.costo); b.className='badge ok';
   drawNetwork(r.flujos);
+  renderVogel(r);
+}
+
+function renderVogel(r){
+  const v = r.vogel;
+  const box = document.getElementById('vogelBody');
+  if(!v || v.estado !== 'ok'){
+    box.innerHTML = `<div class="alert warn">El método de Vogel requiere que la oferta total sea igual a la demanda total y que exista una ruta factible sin penalización infinita en la tabla equivalente.</div>`;
+    return;
+  }
+
+  const diff = v.costo - r.costo;
+  const esOptimo = diff === 0;
+  const pct = r.costo ? (diff / r.costo * 100) : 0;
+
+  // Tabla 1: Tabla de Transporte Equivalente VAM (Costos + Asignaciones + Penalizaciones)
+  const colHeaders = v.col_nodes.map(j => `<th>${esc(nodes[j].id)}<br><span style="font-weight:400;text-transform:none">${esc(nodes[j].nombre)}</span></th>`).join('');
+  const tableRows = v.row_nodes.map((i, rIdx) => {
+    const cells = v.col_nodes.map((j, cIdx) => {
+      const cVal = v.cost_matrix[rIdx][cIdx];
+      const aVal = v.alloc_matrix[rIdx][cIdx];
+      const costTxt = cVal >= 1e8 ? 'M' : fmt(cVal);
+      if (aVal > 0) {
+        const isSelf = i === j;
+        const badgeStyle = isSelf
+          ? 'background:#fef3c7;color:#92400e;border:1px solid #fcd34d'
+          : 'background:#d1fae5;color:#065f46;border:1px solid #6ee7b7';
+        return `<td style="background:${isSelf ? '#fffbeb' : '#f0fdf4'}">
+          <div style="font-size:11px;color:#64748b">c = ${costTxt}</div>
+          <div style="display:inline-block;margin-top:3px;padding:2px 8px;border-radius:99px;font-weight:800;font-size:12px;${badgeStyle}">${fmt(aVal)}</div>
+        </td>`;
+      }
+      return `<td style="color:#94a3b8"><span style="font-size:12px">c = ${costTxt}</span></td>`;
+    }).join('');
+
+    const penR = v.pen_filas[rIdx] >= 1e8 ? 'M' : fmt(v.pen_filas[rIdx]);
+    return `<tr>
+      <td><b>${esc(nodes[i].id)}</b> · ${esc(nodes[i].nombre)}</td>
+      ${cells}
+      <td><b>${fmt(v.r_sup[rIdx])}</b></td>
+      <td style="background:#eff6ff;color:#1d4ed8;font-weight:700">${penR}</td>
+    </tr>`;
+  }).join('');
+
+  const demRow = `<tr>
+    <td><b>Demanda eq.</b></td>
+    ${v.c_dem.map(d => `<td><b>${fmt(d)}</b></td>`).join('')}
+    <td><b>${fmt(v.r_sup.reduce((a,b)=>a+b,0))}</b></td>
+    <td class="off">—</td>
+  </tr>`;
+
+  const penColRow = `<tr>
+    <td style="background:#eff6ff;color:#1d4ed8;font-weight:700">Penalización col.</td>
+    ${v.pen_cols.map(p => `<td style="background:#eff6ff;color:#1d4ed8;font-weight:700">${p >= 1e8 ? 'M' : fmt(p)}</td>`).join('')}
+    <td class="off">—</td>
+    <td class="off">—</td>
+  </tr>`;
+
+  // Tabla 2: Envíos físicos reales
+  const realRows = v.flujos.map(([i,j,f,c]) => `<tr>
+    <td><b>${esc(nodes[i].id)}</b> → <b>${esc(nodes[j].id)}</b> <span class="note">(${esc(nodes[i].nombre)} → ${esc(nodes[j].nombre)})</span></td>
+    <td>${fmt(f)}</td><td>${fmt(c)}</td><td><b>${fmt(f*c)}</b></td></tr>`).join('');
+
+  // Interpretación detallada
+  const estadoTexto = esOptimo
+    ? `<b>1. Calidad de la solución:</b> ¡Vogel alcanzó directamente el <b>óptimo global (${fmt(v.costo)})</b>! Las penalizaciones priorizaron las rutas más económicas desde la primera iteración, por lo que no se requieren pasos posteriores de optimización (método MODI / Banquillo).`
+    : `<b>1. Calidad de la solución:</b> Vogel obtuvo una solución inicial factible de <b>${fmt(v.costo)}</b>, pero supera al costo óptimo real (<b>${fmt(r.costo)}</b>) por <b>${fmt(diff)}</b> (+${pct.toFixed(1)}%). Para reducir ese excedente se requeriría aplicar el método de los multiplicadores (MODI).`;
+
+  const rutasResumen = v.flujos.map(([i,j,f]) => `<b>${fmt(f)}</b> uds. de ${esc(nodes[i].id)} a ${esc(nodes[j].id)}`).join(', ');
+
+  box.innerHTML = `
+    <div class="grid g3" style="margin-bottom:18px">
+      <div class="kpi blue"><div class="lbl">Costo inicial Vogel</div><div class="val">${fmt(v.costo)}</div><div class="hint">${esOptimo ? 'Coincide con el óptimo' : '+' + fmt(diff) + ' sobre el óptimo'}</div></div>
+      <div class="kpi amber"><div class="lbl">Buffer de transbordo (B)</div><div class="val">${fmt(v.buffer)}</div><div class="hint">Reserva ficticia en nodos T</div></div>
+      <div class="kpi green"><div class="lbl">Envíos reales VAM</div><div class="val">${v.flujos.length}</div><div class="hint">${v.pasos} celdas asignadas en tabla</div></div>
+    </div>
+
+    <div class="stack" style="margin-bottom:18px">
+      <div class="card">
+        <div class="result-head">
+          <h3>Tabla 1 · Tabla de Transporte Equivalente (VAM)</h3>
+          <span class="badge ${esOptimo ? 'ok' : 'warn'}">${esOptimo ? 'Óptimo directo' : 'Solución básica inicial'}</span>
+        </div>
+        <p class="note" style="margin-bottom:12px">En verde se muestran las <b>unidades enviadas</b> y en ámbar (diagonal) la <b>capacidad de reserva B no utilizada</b> por cada nodo de transbordo (costo 0).</p>
+        <div class="scroll">
+          <table class="matrix">
+            <thead><tr><th>Origen ↓ / Destino →</th>${colHeaders}<th>Oferta eq.</th><th>Penaliz. fila</th></tr></thead>
+            <tbody>${tableRows}${demRow}${penColRow}</tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="result-head">
+          <h3>Tabla 2 · Plan de envíos reales e interpretación</h3>
+          <span class="badge ok">Costo: ${fmt(v.costo)}</span>
+        </div>
+        <div class="scroll" style="margin-bottom:16px">
+          <table>
+            <thead><tr><th>Ruta física</th><th>Unidades</th><th>Costo unit.</th><th>Costo parcial</th></tr></thead>
+            <tbody>${realRows}<tr><td><b>Total Vogel</b></td><td></td><td></td><td><b>${fmt(v.costo)}</b></td></tr></tbody>
+          </table>
+        </div>
+        <div class="alert" style="margin-bottom:0;background:${esOptimo ? 'var(--green-l);color:#047857' : 'var(--blue-l);color:#1e40af'}">
+          <p style="margin:0 0 8px">${estadoTexto}</p>
+          <p style="margin:0 0 8px"><b>2. Uso del Buffer (B = ${fmt(v.buffer)}):</b> Se sumó una capacidad ficticia de ${fmt(v.buffer)} unidades a los nodos de transbordo para permitir que reciban y reenvíen mercancía. Las asignaciones en la diagonal principal (en amarillo) representan la parte de esa reserva que no fue necesario utilizar.</p>
+          <p style="margin:0"><b>3. Distribución logística resultante:</b> El plan mueve ${rutasResumen || '0 unidades'} para satisfacer toda la demanda al menor costo inicial posible.</p>
+        </div>
+      </div>
+    </div>`;
 }
 
 document.getElementById('pyCode').textContent = PY_SRC;
