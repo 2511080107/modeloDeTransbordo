@@ -119,6 +119,7 @@ def _vogel_transbordo(supply, demand, cost, allowed):
     active_r = [True] * m_rows
     active_c = [True] * m_cols
     alloc_matrix = [[0] * m_cols for _ in range(m_rows)]
+    order_matrix = [[0] * m_cols for _ in range(m_rows)]
     asignaciones = []
     pasos = 0
     pen_init_r, pen_init_c = [], []
@@ -157,6 +158,7 @@ def _vogel_transbordo(supply, demand, cost, allowed):
             if c_unit >= M:
                 return {"estado": "infactible"}
             alloc_matrix[r][c] += qty
+            order_matrix[r][c] = pasos + 1
             if u != v:
                 asignaciones.append([u, v, qty, c_unit])
 
@@ -184,6 +186,7 @@ def _vogel_transbordo(supply, demand, cost, allowed):
         "c_dem": c_dem,
         "cost_matrix": mat,
         "alloc_matrix": alloc_matrix,
+        "order_matrix": order_matrix,
         "pen_filas": pen_init_r,
         "pen_cols": pen_init_c
     }
@@ -259,7 +262,10 @@ function enabledArcs(){
 
 function updateMeta(){
   const c = {o:0,t:0,d:0}; nodes.forEach(n => c[n.tipo]++);
-  document.getElementById('resumen').textContent = `${nodes.length} nodos · ${c.o} O / ${c.t} T / ${c.d} D · ${enabledArcs()} arcos`;
+  const arcs = enabledArcs();
+  document.getElementById('resumen').textContent = `${nodes.length} nodos · ${c.o} O / ${c.t} T / ${c.d} D · ${arcs} arcos`;
+  const dc = document.getElementById('datosCompartidos');
+  if(dc) dc.innerHTML = `Datos compartidos del Módulo 1: <b>${nodes.length}</b> nodos (${c.o} O / ${c.t} T / ${c.d} D) y <b>${arcs}</b> arcos. <a href="#mod-datos" data-goto="datos">Editar datos</a>`;
   const so = nodes.reduce((a,n)=>a+n.oferta,0), sd = nodes.reduce((a,n)=>a+n.demanda,0);
   document.getElementById('balanceAlert').innerHTML = so === sd
     ? `<div class="alert" style="background:var(--green-l);color:#047857">Oferta total = demanda total = <b>${fmt(so)}</b>. El problema está equilibrado.</div>`
@@ -409,9 +415,11 @@ function refreshAll(clear=true){
 function clearResult(){
   resultado = null;
   document.getElementById('alertBox').innerHTML = '';
-  document.getElementById('resultBody').innerHTML = '<div class="empty">Configura tus nodos y costos, luego pulsa <b>Resolver con Python</b>.</div>';
-  document.getElementById('vogelBody').innerHTML = '<div class="empty">Pulsa <b>Resolver con Python</b> para generar la tabla de transporte equivalente y su solución inicial por Vogel.</div>';
+  document.getElementById('resultBody').innerHTML = '<div class="empty">Configura tus nodos y costos, luego pulsa <b>Resolver transbordo</b>.</div>';
+  document.getElementById('vogelBody').innerHTML = '<div class="empty">Configura los datos en el Módulo 1 y pulsa <b>Calcular Vogel</b>.</div>';
+  document.getElementById('vogelAlert').innerHTML = '';
   const b = document.getElementById('estadoRed'); b.textContent='Sin solución'; b.className='badge';
+  const v = document.getElementById('estadoVogel'); v.textContent='Sin solución'; v.className='badge';
 }
 
 function applyStructure(no,nt,nd){
@@ -431,30 +439,73 @@ function applyStructure(no,nt,nd){
   refreshAll();
 }
 
+function runPython(){
+  const sup = nodes.map(n=>n.oferta), dem = nodes.map(n=>n.demanda);
+  const mat = cost.map(row => '[' + row.map(v => v==null ? 0 : v).join(',') + ']').join(',\n');
+  const allowed = cost.map(row => row.map(v => v==null ? 0 : 1));
+  const code = `supply = ${JSON.stringify(sup)}\ndemand = ${JSON.stringify(dem)}\ncost = [${mat}]\nallowed = ${JSON.stringify(allowed)}\nresolver(supply, demand, cost, allowed)`;
+  return JSON.parse(pyodide.runPython(code));
+}
+
 async function solve(){
   syncFromDOM();
+  const box = document.getElementById('alertBox'); box.innerHTML = '';
   const so = nodes.reduce((a,n)=>a+n.oferta,0), sd = nodes.reduce((a,n)=>a+n.demanda,0);
-  let alerta = so===sd ? '' : `<div class="alert warn">Oferta ${fmt(so)} ≠ demanda ${fmt(sd)}. El resultado puede no atender toda la demanda.</div>`;
-  if(nodes.length < 2){ document.getElementById('alertBox').innerHTML='<div class="alert err">Se necesitan al menos 2 nodos.</div>'; return; }
-  if(!pyodide){ document.getElementById('alertBox').innerHTML='<div class="alert err">El motor Python aún no está listo o no se pudo cargar.</div>'; return; }
-  const btn = document.getElementById('btnSolve'); btn.disabled=true; btn.textContent='Calculando…';
+  const alerta = so===sd ? '' : `<div class="alert warn">Oferta ${fmt(so)} ≠ demanda ${fmt(sd)}. El resultado puede no atender toda la demanda.</div>`;
+  if(nodes.length < 2){ box.innerHTML='<div class="alert err">Se necesitan al menos 2 nodos.</div>'; return; }
+  if(!pyodide){ box.innerHTML='<div class="alert err">El motor Python aún no está listo o no se pudo cargar.</div>'; return; }
+  const btn = document.getElementById('btnSolve'); const base = btn.textContent; btn.disabled=true; btn.textContent='Calculando…';
   try{
-    const sup = nodes.map(n=>n.oferta), dem = nodes.map(n=>n.demanda);
-    const mat = cost.map(row => '[' + row.map(v => v==null ? 0 : v).join(',') + ']').join(',\n');
-    const allowed = cost.map(row => row.map(v => v==null ? 0 : 1));
-    const code = `supply = ${JSON.stringify(sup)}\ndemand = ${JSON.stringify(dem)}\ncost = [${mat}]\nallowed = ${JSON.stringify(allowed)}\nresolver(supply, demand, cost, allowed)`;
-    const res = JSON.parse(pyodide.runPython(code));
+    const res = runPython();
     resultado = res;
-    document.getElementById('alertBox').innerHTML = alerta;
+    box.innerHTML = alerta;
     if(res.estado!=='optimo'){
       document.getElementById('resultBody').innerHTML='<div class="empty">No se encontró un flujo factible con estos datos.</div>';
-      document.getElementById('vogelBody').innerHTML='<div class="empty">No se puede calcular Vogel porque la red no tiene flujo factible.</div>';
       document.getElementById('estadoRed').textContent='Infactible'; drawNetwork(null); return;
     }
     renderResult(res);
+    scrollToResult('resultados');
   }catch(err){
-    document.getElementById('alertBox').innerHTML=`<div class="alert err">Error al calcular: ${esc(err.message||err)}</div>`;
-  }finally{ btn.disabled=false; btn.textContent='▶ Resolver con Python'; }
+    box.innerHTML=`<div class="alert err">Error al calcular: ${esc(err.message||err)}</div>`;
+  }finally{ btn.disabled=false; btn.textContent=base; }
+}
+
+function scrollToResult(id){
+  const el = document.getElementById(id);
+  if(el) el.scrollIntoView({behavior:'smooth', block:'start'});
+}
+
+async function solveVogel(){
+  syncFromDOM();
+  const box = document.getElementById('vogelAlert'); box.innerHTML = '';
+  const estado = document.getElementById('estadoVogel');
+  if(nodes.length < 2){ box.innerHTML='<div class="alert err">Se necesitan al menos 2 nodos.</div>'; return; }
+  if(!pyodide){ box.innerHTML='<div class="alert err">El motor Python aún no está listo o no se pudo cargar.</div>'; return; }
+  const so = nodes.reduce((a,n)=>a+n.oferta,0), sd = nodes.reduce((a,n)=>a+n.demanda,0);
+  if(so !== sd){
+    document.getElementById('vogelBody').innerHTML='<div class="alert warn">El método de Vogel requiere que la oferta total sea igual a la demanda total. Ajusta los datos en el Módulo 1.</div>';
+    estado.textContent='Desbalanceado'; estado.className='badge warn';
+    scrollToResult('vogelBody');
+    return;
+  }
+  const btn = document.getElementById('btnVogel'); const base = btn.textContent; btn.disabled=true; btn.textContent='Calculando…';
+  try{
+    const res = runPython();
+    if(res.estado!=='optimo' || !res.vogel || res.vogel.estado!=='ok'){
+      const msg = res.vogel && res.vogel.estado==='desbalanceado'
+        ? 'La oferta total no coincide con la demanda total.'
+        : 'No se pudo construir una solución inicial factible con Vogel para esta red.';
+      document.getElementById('vogelBody').innerHTML=`<div class="alert warn">${msg}</div>`;
+      estado.textContent='No factible'; estado.className='badge warn';
+      scrollToResult('vogelBody');
+      return;
+    }
+    renderVogel(res);
+    scrollToResult('vogelBody');
+  }catch(err){
+    box.innerHTML=`<div class="alert err">Error al calcular: ${esc(err.message||err)}</div>`;
+    estado.textContent='Error'; estado.className='badge warn';
+  }finally{ btn.disabled=false; btn.textContent=base; }
 }
 
 function renderResult(r){
@@ -480,7 +531,6 @@ function renderResult(r){
     </div>`;
   const b=document.getElementById('estadoRed'); b.textContent='Óptimo: '+fmt(r.costo); b.className='badge ok';
   drawNetwork(r.flujos);
-  renderVogel(r);
 }
 
 function renderVogel(r){
@@ -495,24 +545,25 @@ function renderVogel(r){
   const esOptimo = diff === 0;
   const pct = r.costo ? (diff / r.costo * 100) : 0;
 
-  // Tabla 1: Tabla de Transporte Equivalente VAM (Costos + Asignaciones + Penalizaciones)
+  // Tabla 1: asignaciones de Vogel (costo, cantidad y paso en cada celda)
   const colHeaders = v.col_nodes.map(j => `<th>${esc(nodes[j].id)}<br><span style="font-weight:400;text-transform:none">${esc(nodes[j].nombre)}</span></th>`).join('');
   const tableRows = v.row_nodes.map((i, rIdx) => {
     const cells = v.col_nodes.map((j, cIdx) => {
       const cVal = v.cost_matrix[rIdx][cIdx];
       const aVal = v.alloc_matrix[rIdx][cIdx];
-      const costTxt = cVal >= 1e8 ? 'M' : fmt(cVal);
+      const order = v.order_matrix ? v.order_matrix[rIdx][cIdx] : 0;
+      const costTxt = cVal >= 1e8 ? 'M (sin ruta)' : fmt(cVal);
       if (aVal > 0) {
         const isSelf = i === j;
-        const badgeStyle = isSelf
-          ? 'background:#fef3c7;color:#92400e;border:1px solid #fcd34d'
-          : 'background:#d1fae5;color:#065f46;border:1px solid #6ee7b7';
         return `<td style="background:${isSelf ? '#fffbeb' : '#f0fdf4'}">
-          <div style="font-size:11px;color:#64748b">c = ${costTxt}</div>
-          <div style="display:inline-block;margin-top:3px;padding:2px 8px;border-radius:99px;font-weight:800;font-size:12px;${badgeStyle}">${fmt(aVal)}</div>
+          <div class="vcell">
+            <span class="vcell-cost">c = ${costTxt}</span>
+            <span class="vcell-qty${isSelf ? ' buffer' : ''}">${fmt(aVal)}</span>
+            <span class="vcell-step">${isSelf ? 'reserva sin usar' : 'Paso ' + order}</span>
+          </div>
         </td>`;
       }
-      return `<td style="color:#94a3b8"><span style="font-size:12px">c = ${costTxt}</span></td>`;
+      return `<td class="vcell-empty"><span class="vcell-cost">c = ${costTxt}</span></td>`;
     }).join('');
 
     const penR = v.pen_filas[rIdx] >= 1e8 ? 'M' : fmt(v.pen_filas[rIdx]);
@@ -525,48 +576,53 @@ function renderVogel(r){
   }).join('');
 
   const demRow = `<tr>
-    <td><b>Demanda eq.</b></td>
+    <td><b>Demanda a cubrir</b></td>
     ${v.c_dem.map(d => `<td><b>${fmt(d)}</b></td>`).join('')}
     <td><b>${fmt(v.r_sup.reduce((a,b)=>a+b,0))}</b></td>
     <td class="off">—</td>
   </tr>`;
 
   const penColRow = `<tr>
-    <td style="background:#eff6ff;color:#1d4ed8;font-weight:700">Penalización col.</td>
+    <td style="background:#eff6ff;color:#1d4ed8;font-weight:700">Penalización de columna</td>
     ${v.pen_cols.map(p => `<td style="background:#eff6ff;color:#1d4ed8;font-weight:700">${p >= 1e8 ? 'M' : fmt(p)}</td>`).join('')}
     <td class="off">—</td>
     <td class="off">—</td>
   </tr>`;
 
-  // Tabla 2: Envíos físicos reales
+  // Tabla 2: envíos físicos reales (sin la reserva ficticia)
   const realRows = v.flujos.map(([i,j,f,c]) => `<tr>
     <td><b>${esc(nodes[i].id)}</b> → <b>${esc(nodes[j].id)}</b> <span class="note">(${esc(nodes[i].nombre)} → ${esc(nodes[j].nombre)})</span></td>
     <td>${fmt(f)}</td><td>${fmt(c)}</td><td><b>${fmt(f*c)}</b></td></tr>`).join('');
 
-  // Interpretación detallada
+  // Interpretación en lenguaje sencillo
   const estadoTexto = esOptimo
-    ? `<b>1. Calidad de la solución:</b> ¡Vogel alcanzó directamente el <b>óptimo global (${fmt(v.costo)})</b>! Las penalizaciones priorizaron las rutas más económicas desde la primera iteración, por lo que no se requieren pasos posteriores de optimización (método MODI / Banquillo).`
-    : `<b>1. Calidad de la solución:</b> Vogel obtuvo una solución inicial factible de <b>${fmt(v.costo)}</b>, pero supera al costo óptimo real (<b>${fmt(r.costo)}</b>) por <b>${fmt(diff)}</b> (+${pct.toFixed(1)}%). Para reducir ese excedente se requeriría aplicar el método de los multiplicadores (MODI).`;
+    ? `<b>1. Calidad de la solución:</b> Vogel encontró directamente la <b>mejor solución posible (${fmt(v.costo)})</b>. No hace falta optimizar más: el plan ya es de costo mínimo.`
+    : `<b>1. Calidad de la solución:</b> Vogel obtuvo una solución inicial de <b>${fmt(v.costo)}</b>, que es una buena base pero no la mejor. El óptimo real es <b>${fmt(r.costo)}</b>, así que hay una diferencia de <b>${fmt(diff)}</b> (+${pct.toFixed(1)}%) que se podría reducir con un paso de optimización adicional.`;
 
   const rutasResumen = v.flujos.map(([i,j,f]) => `<b>${fmt(f)}</b> uds. de ${esc(nodes[i].id)} a ${esc(nodes[j].id)}`).join(', ');
 
   box.innerHTML = `
     <div class="grid g3" style="margin-bottom:18px">
-      <div class="kpi blue"><div class="lbl">Costo inicial Vogel</div><div class="val">${fmt(v.costo)}</div><div class="hint">${esOptimo ? 'Coincide con el óptimo' : '+' + fmt(diff) + ' sobre el óptimo'}</div></div>
-      <div class="kpi amber"><div class="lbl">Buffer de transbordo (B)</div><div class="val">${fmt(v.buffer)}</div><div class="hint">Reserva ficticia en nodos T</div></div>
-      <div class="kpi green"><div class="lbl">Envíos reales VAM</div><div class="val">${v.flujos.length}</div><div class="hint">${v.pasos} celdas asignadas en tabla</div></div>
+      <div class="kpi blue"><div class="lbl">Costo de la solución Vogel</div><div class="val">${fmt(v.costo)}</div><div class="hint">${esOptimo ? 'Es la mejor solución posible' : '+' + fmt(diff) + ' por encima del óptimo'}</div></div>
+      <div class="kpi amber"><div class="lbl">Reserva en nodos de transbordo</div><div class="val">${fmt(v.buffer)}</div><div class="hint">Capacidad ficticia B</div></div>
+      <div class="kpi green"><div class="lbl">Tramos con envío real</div><div class="val">${v.flujos.length}</div><div class="hint">${v.pasos} celdas usadas en la tabla</div></div>
     </div>
 
     <div class="stack" style="margin-bottom:18px">
       <div class="card">
         <div class="result-head">
-          <h3>Tabla 1 · Tabla de Transporte Equivalente (VAM)</h3>
-          <span class="badge ${esOptimo ? 'ok' : 'warn'}">${esOptimo ? 'Óptimo directo' : 'Solución básica inicial'}</span>
+          <h3>Tabla 1 · Asignaciones paso a paso</h3>
+          <span class="badge ${esOptimo ? 'ok' : 'warn'}">${esOptimo ? 'Óptimo directo' : 'Solución inicial'}</span>
         </div>
-        <p class="note" style="margin-bottom:12px">En verde se muestran las <b>unidades enviadas</b> y en ámbar (diagonal) la <b>capacidad de reserva B no utilizada</b> por cada nodo de transbordo (costo 0).</p>
+        <p class="note" style="margin-bottom:8px">Cada celda muestra tres cosas: el <b>costo unitario</b> (c), la <b>cantidad asignada</b> y el <b>número de paso</b> en que Vogel la eligió. Las celdas verdes son envíos reales; las ámbar de la diagonal son reserva que no se usó.</p>
+        <div class="vlegend">
+          <span><i class="sw green"></i>Unidades enviadas (con su paso)</span>
+          <span><i class="sw amber"></i>Reserva no usada (diagonal)</span>
+          <span><i class="sw cost"></i>Costo unitario de la ruta</span>
+        </div>
         <div class="scroll">
           <table class="matrix">
-            <thead><tr><th>Origen ↓ / Destino →</th>${colHeaders}<th>Oferta eq.</th><th>Penaliz. fila</th></tr></thead>
+            <thead><tr><th>Origen ↓ / Destino →</th>${colHeaders}<th>Oferta<br>disponible</th><th>Penalización<br>de fila</th></tr></thead>
             <tbody>${tableRows}${demRow}${penColRow}</tbody>
           </table>
         </div>
@@ -574,22 +630,26 @@ function renderVogel(r){
 
       <div class="card">
         <div class="result-head">
-          <h3>Tabla 2 · Plan de envíos reales e interpretación</h3>
+          <h3>Tabla 2 · Envíos reales e interpretación</h3>
           <span class="badge ok">Costo: ${fmt(v.costo)}</span>
         </div>
         <div class="scroll" style="margin-bottom:16px">
           <table>
-            <thead><tr><th>Ruta física</th><th>Unidades</th><th>Costo unit.</th><th>Costo parcial</th></tr></thead>
+            <thead><tr><th>Tramo (de → a)</th><th>Unidades</th><th>Costo unitario</th><th>Costo parcial</th></tr></thead>
             <tbody>${realRows}<tr><td><b>Total Vogel</b></td><td></td><td></td><td><b>${fmt(v.costo)}</b></td></tr></tbody>
           </table>
         </div>
         <div class="alert" style="margin-bottom:0;background:${esOptimo ? 'var(--green-l);color:#047857' : 'var(--blue-l);color:#1e40af'}">
           <p style="margin:0 0 8px">${estadoTexto}</p>
-          <p style="margin:0 0 8px"><b>2. Uso del Buffer (B = ${fmt(v.buffer)}):</b> Se sumó una capacidad ficticia de ${fmt(v.buffer)} unidades a los nodos de transbordo para permitir que reciban y reenvíen mercancía. Las asignaciones en la diagonal principal (en amarillo) representan la parte de esa reserva que no fue necesario utilizar.</p>
-          <p style="margin:0"><b>3. Distribución logística resultante:</b> El plan mueve ${rutasResumen || '0 unidades'} para satisfacer toda la demanda al menor costo inicial posible.</p>
+          <p style="margin:0 0 8px"><b>2. Uso de la reserva (B = ${fmt(v.buffer)}):</b> Para que un nodo de transbordo pueda recibir y reenviar, se le agregó una capacidad ficticia de ${fmt(v.buffer)} unidades. Las celdas ámbar de la diagonal muestran la parte de esa reserva que no fue necesario usar.</p>
+          <p style="margin:0"><b>3. Distribución logística resultante:</b> El plan mueve ${rutasResumen || '0 unidades'} para cubrir toda la demanda al menor costo inicial posible.</p>
         </div>
       </div>
     </div>`;
+
+  const estado = document.getElementById('estadoVogel');
+  estado.textContent = 'Costo: ' + fmt(v.costo);
+  estado.className = 'badge ' + (esOptimo ? 'ok' : 'warn');
 }
 
 document.getElementById('pyCode').textContent = PY_SRC;
@@ -649,6 +709,24 @@ document.getElementById('btnReset').addEventListener('click', () => {
   nodes=[]; cost=[]; makeInitial(); refreshAll();
 });
 document.getElementById('btnSolve').addEventListener('click', solve);
+document.getElementById('btnVogel').addEventListener('click', solveVogel);
+
+function showModule(name){
+  document.querySelectorAll('.module').forEach(m => m.classList.toggle('hidden', m.dataset.module !== name));
+  document.querySelectorAll('.mod-btn').forEach(b => b.classList.toggle('active', b.dataset.mod === name));
+  const nav = document.getElementById('moduleNav');
+  if(nav){
+    const y = nav.getBoundingClientRect().top + window.pageYOffset - 12;
+    window.scrollTo({top: Math.max(0, y), behavior:'smooth'});
+  }
+}
+document.getElementById('moduleNav').addEventListener('click', e => {
+  const b = e.target.closest('[data-mod]'); if(!b) return; showModule(b.dataset.mod);
+});
+document.addEventListener('click', e => {
+  const g = e.target.closest('[data-goto]'); if(!g) return;
+  e.preventDefault(); showModule(g.dataset.goto);
+});
 
 async function main(){
   const dot=document.getElementById('dot'), txt=document.getElementById('motorTxt');

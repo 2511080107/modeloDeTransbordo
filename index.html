@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Modelo de Transbordo Completo · Constructor configurable</title>
+<title>Método de Vogel y modelo de transbordo · Constructor configurable</title>
 <script src="https://cdn.jsdelivr.net/pyodide/v314.0.7/full/pyodide.js"></script>
 <link rel="stylesheet" href="styles.css">
 </head>
@@ -11,118 +11,208 @@
 <header class="hero">
   <div class="wrap">
     <span class="eyebrow">Investigación Operativa II</span>
-    <h1>Modelo de <span>transbordo </span></h1>
-    <p class="lead">Formula tu propio problema: decide cuántos nodos hay, qué papel cumple cada uno, las ofertas, demandas y los costos entre todos los pares. La red se dibuja y el óptimo se calcula en Python.</p>
+    <h1>Método de Vogel y <span>modelo de transbordo</span></h1>
+    <p class="lead">Configura la red una sola vez y recorre cuatro módulos: datos, resultados de Vogel, resultados de transbordo e información adicional. Cambia de módulo con los botones y calcula con el botón que está al final de cada sección.</p>
     <div class="hero-tags">
-      <span class="tag">N nodos · N(N−1) arcos dirigidos</span>
-      <span class="tag">Estructura 100% editable</span>
-      <span class="tag">Flujo de costo mínimo y Vogel en Python</span>
+      <span class="tag">1 · Datos</span>
+      <span class="tag">2 · Vogel</span>
+      <span class="tag">3 · Transbordo</span>
+      <span class="tag">4 · Adicional</span>
     </div>
     <div class="motor"><span class="dot" id="dot"></span><span id="motorTxt">Iniciando motor Python…</span></div>
   </div>
 </header>
 
 <main class="wrap">
-  <section id="config">
-    <div class="sec-head"><span class="sec-num">01</span><h2>Formula tu problema</h2></div>
-    <div class="stack">
+
+  <nav class="module-nav" id="moduleNav" role="tablist" aria-label="Módulos">
+    <button class="mod-btn active" data-mod="datos" role="tab">1 · Datos del problema</button>
+    <button class="mod-btn" data-mod="vogel" role="tab">2 · Resultados Vogel</button>
+    <button class="mod-btn" data-mod="transbordo" role="tab">3 · Resultados transbordo</button>
+    <button class="mod-btn" data-mod="adicional" role="tab">4 · Información adicional</button>
+  </nav>
+
+  <!-- ===================== MÓDULO 1 · DATOS ===================== -->
+  <section class="module" id="mod-datos" data-module="datos">
+    <div class="block-head datos" id="bloque1">
+      <span class="block-num">Módulo 1</span>
+      <h2>Datos del problema</h2>
+      <p>Aquí defines toda la información de la red: cuántos nodos hay, qué papel cumple cada uno, sus ofertas y demandas, los costos y qué rutas están habilitadas. Estos mismos datos alimentan los módulos de Vogel y de transbordo.</p>
+    </div>
+
+    <section id="config">
+      <div class="sec-head"><span class="sec-num">01</span><h2>Estructura y nodos</h2></div>
+      <div class="stack">
+        <div class="card">
+          <div class="mini-title"><h3>Estructura de la red</h3><span class="badge" id="resumen">—</span></div>
+          <div class="toolbar">
+            <label class="fld">Orígenes<input type="number" id="nO" min="0" max="12" value="2"></label>
+            <label class="fld">Transbordo<input type="number" id="nT" min="0" max="12" value="2"></label>
+            <label class="fld">Destinos<input type="number" id="nD" min="0" max="12" value="2"></label>
+            <button class="ghost" id="btnStruct">Aplicar estructura</button>
+            <button class="ghost" id="btnAdd">+ Agregar nodo</button>
+            <button class="ghost" id="btnReset">↺ Valores iniciales</button>
+          </div>
+          <div id="balanceAlert"></div>
+          <p class="note">Define la cantidad de nodos de cada tipo. Después ajusta nombres, ofertas y demandas en la tabla. El tipo solo ordena el diagrama; el cálculo usa oferta − demanda de cada nodo.</p>
+        </div>
+
+        <div class="card">
+          <div class="mini-title"><h3>Nodos</h3><span class="badge">Datos editables</span></div>
+          <div class="scroll"><table id="tabNodos"><thead><tr><th>ID</th><th>Nombre</th><th>Tipo</th><th>Oferta</th><th>Demanda</th><th></th></tr></thead><tbody></tbody></table></div>
+          <p class="note" style="margin-top:12px">Un nodo de transbordo debe tener oferta y demanda en 0: recibe y entrega la misma cantidad. La suma de ofertas debe igualar la suma de demandas.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="costos">
+      <div class="sec-head"><span class="sec-num">02</span><h2>Costos entre nodos</h2></div>
       <div class="card">
-        <div class="mini-title"><h3>Estructura de la red</h3><span class="badge" id="resumen">—</span></div>
+        <div class="mini-title"><h3>Matriz c<sub>ij</sub></h3><span class="badge" id="matSize">—</span></div>
+        <p class="note">Fila = nodo de salida, columna = nodo de llegada. El valor se usa solo si la dirección está habilitada en el panel siguiente.</p>
+        <div class="scroll" style="margin-top:12px"><table class="matrix" id="tabCostos"></table></div>
+      </div>
+    </section>
+
+    <section id="direcciones">
+      <div class="sec-head"><span class="sec-num">03</span><h2>Direcciones de las rutas</h2></div>
+      <div class="card">
+        <div class="mini-title"><h3>Arcos dirigidos por par de nodos</h3><span class="badge" id="dirSize">—</span></div>
+        <p class="note">Para cada par elige: <b>—</b> sin ruta, <b>→</b> solo de i a j, <b>←</b> solo de j a i, <b>↔</b> ambas direcciones. No todas las rutas deben apuntar a todos los demás nodos: configura la topología que tenga tu problema.</p>
+        <div class="toolbar" style="margin-top:12px">
+          <button class="ghost" id="btnAllDir">↔ Todas bidireccionales</button>
+          <button class="ghost" id="btnNoDir">— Sin rutas</button>
+        </div>
+        <div class="scroll" style="margin-top:10px"><table class="matrix dir-table" id="tabDir"></table></div>
+      </div>
+    </section>
+
+    <div class="card action-bar">
+      <div>
+        <div class="mini-title" style="margin-bottom:6px"><h3>Datos configurados</h3></div>
+        <p class="note" style="margin:0">Cuando termines, abre el módulo 2 para calcular Vogel o el módulo 3 para resolver el transbordo.</p>
+      </div>
+      <div class="toolbar" style="margin:0">
+        <button class="ghost" data-goto="vogel">Ir a Vogel →</button>
+        <button class="ghost" data-goto="transbordo">Ir a Transbordo →</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================== MÓDULO 2 · VOGEL ===================== -->
+  <section class="module hidden" id="mod-vogel" data-module="vogel">
+    <div class="block-head vogel">
+      <span class="block-num">Módulo 2</span>
+      <h2>Resultados del Método de Vogel</h2>
+      <p>Vogel consigue una primera asignación de envíos de bajo costo usando penalizaciones. Aquí verás la tabla completa, el orden de cada asignación y una explicación en lenguaje sencillo.</p>
+    </div>
+
+    <div class="card" style="margin-bottom:18px">
+      <div class="mini-title"><h3>¿Cómo funciona Vogel?</h3><span class="badge">Asignación inicial</span></div>
+      <p class="note">Vogel reparte los envíos en varios pasos. En cada paso revisa cada fila (origen) y cada columna (destino) y calcula una <b>penalización</b>: la diferencia entre los dos costos más bajos que todavía están disponibles. Mientras más grande sea esa diferencia, más urgente es decidir esa fila o columna. Por eso elige la penalización más alta y coloca la mayor cantidad posible en la celda de menor costo. Luego tacha la fila o columna ya satisfecha y repite el proceso. A los nodos de transbordo se les da una <b>reserva ficticia B</b> para que puedan recibir y reenviar mercancía.</p>
+    </div>
+
+    <div id="vogelBody"><div class="empty">Configura los datos en el Módulo 1 y pulsa <b>Calcular Vogel</b> al final de este módulo.</div></div>
+
+    <div class="card action-bar">
+      <div id="vogelAlert"></div>
+      <div class="toolbar" style="margin:0">
+        <button class="primary" id="btnVogel">▶ Calcular Vogel</button>
+        <span class="badge" id="estadoVogel">Sin solución</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================== MÓDULO 3 · TRANSBORDO ===================== -->
+  <section class="module hidden" id="mod-transbordo" data-module="transbordo">
+    <div class="block-head transbordo">
+      <span class="block-num">Módulo 3</span>
+      <h2>Resultados del Modelo de Transbordo</h2>
+      <p>Con los mismos datos del Módulo 1, se busca el plan de envíos de costo mínimo permitiendo que la mercancía pase por los nodos de transbordo. Se compara con enviar solo de origen a destino.</p>
+    </div>
+
+    <section id="red">
+      <div class="sec-head"><span class="sec-num">Red</span><h2>Red y conexiones</h2></div>
+      <div class="card">
         <div class="toolbar">
-          <label class="fld">Orígenes<input type="number" id="nO" min="0" max="12" value="2"></label>
-          <label class="fld">Transbordo<input type="number" id="nT" min="0" max="12" value="2"></label>
-          <label class="fld">Destinos<input type="number" id="nD" min="0" max="12" value="2"></label>
-          <button class="ghost" id="btnStruct">Aplicar estructura</button>
-          <button class="ghost" id="btnAdd">+ Agregar nodo</button>
-          <button class="ghost" id="btnReset">↺ Valores iniciales</button>
+          <label class="chk"><input type="checkbox" id="chkAll" checked> Mostrar todas las conexiones</label>
+          <span class="badge" id="estadoRed">Sin solución</span>
         </div>
-        <div id="balanceAlert"></div>
-        <p class="note">Define la cantidad de nodos de cada tipo. Después ajusta nombres, ofertas y demandas en la tabla. El tipo solo ordena el diagrama; el cálculo usa oferta − demanda de cada nodo.</p>
-      </div>
-
-      <div class="card">
-        <div class="mini-title"><h3>Nodos</h3><span class="badge">Datos editables</span></div>
-        <div class="scroll"><table id="tabNodos"><thead><tr><th>ID</th><th>Nombre</th><th>Tipo</th><th>Oferta</th><th>Demanda</th><th></th></tr></thead><tbody></tbody></table></div>
-        <p class="note" style="margin-top:12px">Un nodo de transbordo debe tener oferta y demanda en 0: recibe y entrega la misma cantidad. La suma de ofertas debe igualar la suma de demandas.</p>
-      </div>
-    </div>
-  </section>
-
-  <section id="costos">
-    <div class="sec-head"><span class="sec-num">02</span><h2>Costos entre nodos</h2></div>
-    <div class="card">
-      <div class="mini-title"><h3>Matriz c<sub>ij</sub></h3><span class="badge" id="matSize">—</span></div>
-      <p class="note">Fila = nodo de salida, columna = nodo de llegada. El valor se usa solo si la dirección está habilitada en el panel siguiente.</p>
-      <div class="scroll" style="margin-top:12px"><table class="matrix" id="tabCostos"></table></div>
-    </div>
-  </section>
-
-  <section id="direcciones">
-    <div class="sec-head"><span class="sec-num">03</span><h2>Direcciones de las rutas</h2></div>
-    <div class="card">
-      <div class="mini-title"><h3>Arcos dirigidos por par de nodos</h3><span class="badge" id="dirSize">—</span></div>
-      <p class="note">Para cada par elige: <b>—</b> sin ruta, <b>→</b> solo de i a j, <b>←</b> solo de j a i, <b>↔</b> ambas direcciones. No todas las rutas deben apuntar a todos los demás nodos: configura la topología que tenga tu problema.</p>
-      <div class="toolbar" style="margin-top:12px">
-        <button class="ghost" id="btnAllDir">↔ Todas bidireccionales</button>
-        <button class="ghost" id="btnNoDir">— Sin rutas</button>
-      </div>
-      <div class="scroll" style="margin-top:10px"><table class="matrix dir-table" id="tabDir"></table></div>
-    </div>
-  </section>
-
-  <section id="red">
-    <div class="sec-head"><span class="sec-num">04</span><h2>Red y solución</h2></div>
-    <div class="card">
-      <div class="toolbar">
-        <button class="primary" id="btnSolve">▶ Resolver con Python</button>
-        <label class="chk"><input type="checkbox" id="chkAll" checked> Mostrar todas las conexiones</label>
-        <span class="badge" id="estadoRed">Sin solución</span>
-      </div>
-      <div class="scroll canvas-scroll"><svg id="network" class="canvas" viewBox="0 0 820 400" role="img" aria-label="Red de transbordo configurable"></svg></div>
-      <div class="legend">
-        <span><i style="background:var(--blue)"></i>Origen</span>
-        <span><i style="background:var(--amber)"></i>Transbordo</span>
-        <span><i style="background:var(--purple)"></i>Destino</span>
-        <span><i style="background:var(--green)"></i>Flujo óptimo</span>
-        <span>Las líneas punteadas son rutas posibles; las verdes son el plan óptimo.</span>
-        <span class="swipe-hint">Desliza el diagrama para verlo completo.</span>
-      </div>
-    </div>
-  </section>
-
-  <section id="resultados">
-    <div class="sec-head"><span class="sec-num">05</span><h2>Resultados óptimos</h2></div>
-    <div id="alertBox"></div>
-    <div id="resultBody"><div class="empty">Configura tus nodos y costos, luego pulsa <b>Resolver con Python</b>.</div></div>
-  </section>
-
-  <section id="vogel">
-    <div class="sec-head"><span class="sec-num">06</span><h2>Método de Aproximación de Vogel (Solución Básica Inicial)</h2></div>
-    <div id="vogelBody"><div class="empty">Pulsa <b>Resolver con Python</b> para generar la tabla de transporte equivalente y su solución inicial por Vogel.</div></div>
-  </section>
-
-  <section id="formulacion">
-    <div class="sec-head"><span class="sec-num">07</span><h2>Formulación y cálculo</h2></div>
-    <div class="grid g2">
-      <details open>
-        <summary>Modelo de programación lineal</summary>
-        <div class="details-body">
-          <div class="formula">Conjuntos: O = orígenes, T = transbordo, D = destinos, N = O ∪ T ∪ D</div>
-          <div class="formula">Variables: x<sub>ij</sub> ≥ 0 para todo i, j ∈ N con i ≠ j y ruta habilitada</div>
-          <div class="formula">Min Z = Σ<sub>i</sub> Σ<sub>j≠i</sub> c<sub>ij</sub> x<sub>ij</sub></div>
-          <div class="formula">Σ<sub>j</sub> x<sub>ij</sub> − Σ<sub>j</sub> x<sub>ji</sub> = b<sub>i</sub> &nbsp; ∀ i ∈ N</div>
-          <p class="note">b<sub>i</sub> = oferta en orígenes, b<sub>i</sub> = −demanda en destinos, b<sub>i</sub> = 0 en transbordo. Se añaden fuente y sumidero artificiales y se resuelve como <b>flujo de costo mínimo</b> mediante caminos aumentantes de menor costo sobre el grafo residual.</p>
+        <p class="note" id="datosCompartidos">Datos compartidos del Módulo 1.</p>
+        <div class="scroll canvas-scroll"><svg id="network" class="canvas" viewBox="0 0 820 400" role="img" aria-label="Red de transbordo configurable"></svg></div>
+        <div class="legend">
+          <span><i style="background:var(--blue)"></i>Origen</span>
+          <span><i style="background:var(--amber)"></i>Transbordo</span>
+          <span><i style="background:var(--purple)"></i>Destino</span>
+          <span><i style="background:var(--green)"></i>Flujo óptimo</span>
+          <span>Las líneas punteadas son rutas posibles; las verdes son el plan óptimo.</span>
+          <span class="swipe-hint">Desliza el diagrama para verlo completo.</span>
         </div>
-      </details>
-      <details>
-        <summary>Código Python que realiza los cálculos</summary>
-        <div class="details-body"><pre id="pyCode"></pre></div>
-      </details>
+      </div>
+    </section>
+
+    <section id="resultados">
+      <div class="sec-head"><span class="sec-num">Plan</span><h2>Plan óptimo de transbordo</h2></div>
+      <div id="alertBox"></div>
+      <div id="resultBody"><div class="empty">Pulsa <b>Resolver transbordo</b> al final de este módulo.</div></div>
+    </section>
+
+    <div class="card action-bar">
+      <div>
+        <div class="mini-title" style="margin-bottom:6px"><h3>Calcular la solución óptima</h3></div>
+        <p class="note" style="margin:0">Resuelve el modelo con los datos configurados en el Módulo 1.</p>
+      </div>
+      <div class="toolbar" style="margin:0">
+        <button class="primary" id="btnSolve">▶ Resolver transbordo</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================== MÓDULO 4 · ADICIONAL ===================== -->
+  <section class="module hidden" id="mod-adicional" data-module="adicional">
+    <div class="block-head adicional">
+      <span class="block-num">Módulo 4</span>
+      <h2>Información adicional</h2>
+      <p>Formulación del modelo, el código Python que realiza los cálculos y una comparación en palabras simples entre Vogel y el transbordo.</p>
+    </div>
+
+    <section id="formulacion">
+      <div class="sec-head"><span class="sec-num">01</span><h2>Formulación y cálculo</h2></div>
+      <div class="grid g2">
+        <details open>
+          <summary>Modelo de programación lineal</summary>
+          <div class="details-body">
+            <div class="formula">Conjuntos: O = orígenes, T = transbordo, D = destinos, N = O ∪ T ∪ D</div>
+            <div class="formula">Variables: x<sub>ij</sub> ≥ 0 para todo i, j ∈ N con i ≠ j y ruta habilitada</div>
+            <div class="formula">Min Z = Σ<sub>i</sub> Σ<sub>j≠i</sub> c<sub>ij</sub> x<sub>ij</sub></div>
+            <div class="formula">Σ<sub>j</sub> x<sub>ij</sub> − Σ<sub>j</sub> x<sub>ji</sub> = b<sub>i</sub> &nbsp; ∀ i ∈ N</div>
+            <p class="note">b<sub>i</sub> = oferta en orígenes, b<sub>i</sub> = −demanda en destinos, b<sub>i</sub> = 0 en transbordo. Se añaden fuente y sumidero artificiales y se resuelve como <b>flujo de costo mínimo</b> mediante caminos aumentantes de menor costo sobre el grafo residual.</p>
+          </div>
+        </details>
+        <details>
+          <summary>Código Python que realiza los cálculos</summary>
+          <div class="details-body"><pre id="pyCode"></pre></div>
+        </details>
+      </div>
+    </section>
+
+    <div class="card" style="margin-top:18px">
+      <div class="mini-title"><h3>Vogel y transbordo en palabras simples</h3><span class="badge">Resumen</span></div>
+      <div class="grid g2">
+        <div>
+          <h3 style="color:var(--blue)">Método de Vogel</h3>
+          <p class="note">Da una <b>primera solución</b> de envíos usando reglas de penalización. Es rápida y suele quedar cerca del óptimo, pero no siempre es la mejor posible: sirve como punto de partida.</p>
+        </div>
+        <div>
+          <h3 style="color:var(--green)">Modelo de transbordo</h3>
+          <p class="note">Busca el <b>plan de costo mínimo</b> permitiendo que la mercancía pase por nodos intermedios. Compara ese plan con enviar solo de origen a destino y muestra cuánto se ahorra al usar el transbordo.</p>
+        </div>
+      </div>
     </div>
   </section>
 </main>
 
-<footer><div class="wrap">Constructor configurable de modelos de transbordo · Cálculo en Python ejecutado en el navegador con Pyodide.</div></footer>
+<footer><div class="wrap">Constructor configurable · Datos, Vogel, transbordo e información adicional · Cálculo en Python ejecutado en el navegador con Pyodide.</div></footer>
 
 <script src="app.js"></script>
 </body>

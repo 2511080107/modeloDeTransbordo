@@ -117,6 +117,7 @@ def _vogel_transbordo(supply, demand, cost, allowed):
     active_r = [True] * m_rows
     active_c = [True] * m_cols
     alloc_matrix = [[0] * m_cols for _ in range(m_rows)]
+    order_matrix = [[0] * m_cols for _ in range(m_rows)]
     asignaciones = []
     pasos = 0
     pen_init_r, pen_init_c = [], []
@@ -155,6 +156,7 @@ def _vogel_transbordo(supply, demand, cost, allowed):
             if c_unit >= M:
                 return {"estado": "infactible"}
             alloc_matrix[r][c] += qty
+            order_matrix[r][c] = pasos + 1
             if u != v:
                 asignaciones.append([u, v, qty, c_unit])
 
@@ -182,6 +184,7 @@ def _vogel_transbordo(supply, demand, cost, allowed):
         "c_dem": c_dem,
         "cost_matrix": mat,
         "alloc_matrix": alloc_matrix,
+        "order_matrix": order_matrix,
         "pen_filas": pen_init_r,
         "pen_cols": pen_init_c
     }
